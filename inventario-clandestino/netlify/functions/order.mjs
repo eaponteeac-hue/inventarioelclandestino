@@ -1,12 +1,13 @@
 import '../../public/ops.js';
 import { env, json, store, clean, digits, dateLabel, mutate, sendWA } from '../lib/wa.mjs';
+import { auth } from '../lib/auth.mjs';
 
 /* Aprobar o rechazar un pedido y avisarle al suplidor por WhatsApp (Kapso).
    El aviso es la plantilla "pedido_aviso_clandestino" con el botón "Ver pedido"; cuando el suplidor lo toca,
    la función wa-webhook le contesta con la lista completa (un producto por renglón).
-   Solo el encargado puede usarlo: pide el PIN del equipo (APP_PIN) y el PIN de encargado (ADMIN_PIN).
+   Solo gerencia puede usarlo: hay que entrar con GERENCIA_PIN (el PIN de TL recibe 403).
    Variables de entorno en Netlify:
-     APP_PIN, ADMIN_PIN, KAPSO_API_KEY            (obligatorias)
+     GERENCIA_PIN, KAPSO_API_KEY                  (obligatorias)
      KAPSO_PHONE_NUMBER_ID   número que envía     (obligatoria para El Clandestino: el número de WhatsApp de este negocio)
      WA_TEMPLATE, WA_LANG    plantilla aprobada   (por defecto: pedido_aviso_clandestino / es) */
 
@@ -14,16 +15,13 @@ const { applyOp } = globalThis.InvOps;
 
 export default async (req) => {
   if (req.method !== 'POST') return json({ error: 'method' }, 405);
-  const pin = env('APP_PIN');
-  if (pin && (req.headers.get('x-pin') || '').trim() !== pin) return json({ error: 'pin' }, 401);
-  const admin = env('ADMIN_PIN');
-  if (!admin) return json({ error: 'no_admin_pin', message: 'Falta configurar ADMIN_PIN en Netlify.' }, 500);
-  if ((req.headers.get('x-admin-pin') || '').trim() !== admin) return json({ error: 'admin_pin', message: 'PIN de encargado incorrecto.' }, 403);
+  const { role, fail } = auth(req);
+  if (fail) return fail;
+  if (role !== 'gerencia') return json({ error: 'role', message: 'Solo gerencia puede aprobar o rechazar pedidos.' }, 403);
 
   let body;
   try { body = await req.json(); } catch { return json({ error: 'json' }, 400); }
   const { id, action, lines, note } = body || {};
-  if (action === 'check') return json({ ok: true });
   if (!id || !['approve', 'reject'].includes(action)) return json({ error: 'bad_request' }, 400);
 
   const s = store();

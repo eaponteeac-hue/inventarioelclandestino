@@ -1,5 +1,6 @@
 import { getStore } from '@netlify/blobs';
 import '../../public/ops.js';
+import { auth } from '../lib/auth.mjs';
 
 const { applyOp } = globalThis.InvOps;
 const KEY = 'state';
@@ -7,10 +8,16 @@ const KEY = 'state';
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 
+/* la app lee el rol de la cabecera x-role: también viaja en las respuestas 304, que no llevan cuerpo */
 export default async (req) => {
-  const pin = (globalThis.Netlify?.env?.get('APP_PIN') ?? process.env.APP_PIN ?? '').trim();
-  if (pin && (req.headers.get('x-pin') || '').trim() !== pin) return json({ error: 'pin' }, 401);
+  const { role, fail } = auth(req);
+  if (fail) return fail;
+  const res = await handle(req);
+  res.headers.set('x-role', role);
+  return res;
+};
 
+async function handle(req) {
   const store = getStore({ name: 'inventario', consistency: 'strong' });
 
   if (req.method === 'GET') {
@@ -26,6 +33,8 @@ export default async (req) => {
     try { body = await req.json(); } catch { return json({ error: 'json' }, 400); }
     const list = Array.isArray(body.ops) ? body.ops : body.op ? [body.op] : [];
     if (!list.length) return json({ error: 'empty' }, 400);
+    // el estado de aprobación de un pedido solo lo cambia /api/order, que exige gerencia
+    if (list.some((op) => op?.type === 'orderset')) return json({ error: 'forbidden' }, 403);
     for (let i = 0; i < 8; i++) {
       const r = await store.getWithMetadata(KEY, { type: 'json' });
       let st = r ? r.data : null;
@@ -47,6 +56,6 @@ export default async (req) => {
   }
 
   return json({ error: 'method' }, 405);
-};
+}
 
 export const config = { path: '/api/state' };

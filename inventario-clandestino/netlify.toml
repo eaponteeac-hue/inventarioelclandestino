@@ -2,6 +2,11 @@
   publish = "public"
   command = ""
 
+# El escáner de secretos sigue activo para el código de la app y lo que se publica.
+# Solo se excluyen las librerías externas, que no se publican y dan falsos positivos.
+[build.environment]
+  SECRETS_SCAN_OMIT_PATHS = "node_modules"
+
 [functions]
   node_bundler = "esbuild"
 

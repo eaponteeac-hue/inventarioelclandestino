@@ -18,6 +18,7 @@ h2{font-size:clamp(26px,3.6vw,38px);line-height:1.05;margin:0 0 6px;text-wrap:ba
 .brand{display:flex;gap:12px;align-items:center}
 .brand b{font:400 20px/1.05 "Black Ops One",Inter,sans-serif;display:block}.brand span{font-size:13px;color:#cfcfcf}
 .status{margin-inline-start:auto;font-size:13px;color:#d9d9d9;display:flex;align-items:center;gap:6px}
+.top .who{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}.top .who button{background:transparent;color:#fff;border:1px solid #777;min-height:36px;padding:4px 12px;font-size:13px}
 .status i{width:8px;height:8px;border-radius:50%;background:#3ddc84}.status.off i{background:var(--red)}.status.wait i{background:var(--or)}
 .pin{max-width:360px;margin:12vh auto;padding:24px;text-align:center}.pin .logo{width:120px;height:120px;margin:0 auto 18px}.pin form{display:grid;gap:10px;margin-top:14px}.pin input{text-align:center;font-size:22px;letter-spacing:2px}
 .boot{display:grid;place-items:center;min-height:70vh;color:var(--mut)}
@@ -130,7 +131,8 @@ const mlab=m=>{const s=new Date(m+'-15T12:00').toLocaleDateString('es-PR',{month
 const uid=()=>'x'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const num=v=>{const x=parseFloat(String(v??'').replace(',','.'));return isNaN(x)?null:x};
 
-let S=LS('eac-cache'),V=LS('eac-v'),Q=LS('eac-q')||[],PIN=LS('eac-pin')||'';
+let S=LS('eac-cache'),V=LS('eac-v'),Q=LS('eac-q')||[],PIN=LS('eac-pin')||'',ROLE=LS('eac-role')||'';
+const isG=()=>ROLE==='gerencia';
 const sortCounts=()=>S.counts.sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:0);
 function prep(){if(!S)return;InvOps.norm(S);S.items.forEach(i=>{if(i.byCase==null)i.byCase=['Cervezas','Mixers'].includes(i.c)});sortCounts()}
 prep();
@@ -205,9 +207,9 @@ function adopt(state,v){S=state;V=v;for(const op of Q)S=InvOps.applyOp(S,op);pre
 function commit(op){S=InvOps.applyOp(S,op);prep();Q.push(op);cache();setStatus('Enviando…','wait');flush()}
 let inflight=false,retryT=null;
 async function flush(){
- if(inflight||!Q.length)return;inflight=true;const batch=Q.slice();let again=false;
+ if(inflight||!Q.length||!PIN)return;inflight=true;const batch=Q.slice(),p=PIN;let again=false;
  try{const r=await api('POST',{ops:batch});
-  if(r.status===401){needPin();return}
+  if(r.status===401){if(p===PIN)needPin();return}
   if(!r.ok)throw new Error('http '+r.status);
   const j=await r.json();Q=Q.slice(batch.length);adopt(j.state,j.v);online=true;setStatus('En vivo · '+hhmm());softRender();again=Q.length>0}
  catch(e){online=false;setStatus('Sin conexión · '+pend(),'off');clearTimeout(retryT);retryT=setTimeout(flush,8000)}
@@ -216,24 +218,33 @@ async function flush(){
 let pollT=null;
 async function poll(){
  clearTimeout(pollT);if(document.hidden)return;
- if(Q.length)flush();
+ if(!PIN){if(!$('#pinf'))needPin();return}
+ const p=PIN;let nr=false;
+ if(Q.length&&$('header.top'))flush();
  else try{const r=await api('GET',null,V?'?v='+encodeURIComponent(V):'');
+  if(p!==PIN)return; /* salió o cambió de PIN mientras esperaba la respuesta */
   if(r.status===401){needPin();return}
-  if(r.status===304){online=true;setStatus('En vivo · '+hhmm())}
-  else if(r.ok){const j=await r.json();
+  if(r.status===500){const j=await r.json().catch(()=>({}));if(j.error==='pin_config'){needPin(j.message);return}}
+  nr=setRole(r.headers.get('x-role'));
+  if(r.status===304){online=true;setStatus('En vivo · '+hhmm());if(!$('header.top'))render();else if(nr)softRender()}
+  else if(r.ok){const j=await r.json();if(p!==PIN)return;
    if(j.state==null){const seed=S||await (await fetch('seed.json',{cache:'no-store'})).json();S=null;commit({type:'init',state:seed});render()}
-   else{const first=!S||!$('header.top');if(j.v!==V)adopt(j.state,j.v);online=true;setStatus('En vivo · '+hhmm());if(first)render();else softRender()}}
+   else{const first=!S||!$('header.top');if(j.v!==V)adopt(j.state,j.v);online=true;setStatus('En vivo · '+hhmm());if(first)render();else softRender();if(Q.length)flush()}}
   else throw new Error('http '+r.status)}
- catch(e){online=false;setStatus(S?'Sin conexión · mostrando lo último':'Sin conexión','off');if(!S)$('#app').innerHTML='<div class="boot">Sin conexión. Reintentando…</div>'}
+ catch(e){online=false;setStatus(S?'Sin conexión · mostrando lo último':'Sin conexión','off');if(!$('header.top'))$('#app').innerHTML='<div class="boot">Sin conexión. Reintentando…</div>'}
  pollT=setTimeout(poll,POLL);
 }
 let pendingR=false;
 function softRender(){if(!S||!$('header.top'))return;const ae=document.activeElement;
  if($('#modal')||(ae&&app.contains(ae)&&/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName))){pendingR=true;return}
  pendingR=false;rerenderKeep()}
-function needPin(){clearTimeout(pollT);const bad=!!PIN;
- $('#app').innerHTML=`<div class="pin"><div class="logo"></div><h2>El Clandestino</h2><p class="mut">Escribe el PIN del equipo para entrar.</p><form id="pinf"><input id="pini" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="PIN" required><button class="or">Entrar</button></form>${bad?'<p class="sm" style="color:var(--red)">PIN incorrecto. Intenta otra vez.</p>':''}</div>`;
+/* pantalla de entrada: el PIN decide si la persona es TL o gerencia */
+function setSession(pin,role){PIN=pin;ROLE=role;LSset('eac-pin',PIN);LSset('eac-role',ROLE)}
+function setRole(r){if(!r||r===ROLE)return false;ROLE=r;LSset('eac-role',r);return true}
+function needPin(msg){clearTimeout(pollT);if(msg==null)msg=PIN?'PIN incorrecto. Intenta otra vez.':'';setSession('','');closeModal();
+ $('#app').innerHTML=`<div class="pin"><div class="logo"></div><h2>El Clandestino</h2><p class="mut">Escribe tu PIN de TL o de gerencia para entrar.</p><form id="pinf"><input id="pini" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="PIN" required><button class="or">Entrar</button></form>${msg?`<p class="sm" role="alert" style="color:var(--red)">${esc(msg)}</p>`:''}</div>`;
  const i=$('#pini');if(i)i.focus()}
+function logout(){Object.keys(AQ).forEach(k=>delete AQ[k]);needPin('')}
 /* ---------- utilidades UI ---------- */
 function toast(t){const d=document.createElement('div');d.className='toast';d.textContent=t;document.body.appendChild(d);setTimeout(()=>d.remove(),2600)}
 function openModal(html,onClose){closeModal();const m=document.createElement('div');m.className='modal';m.id='modal';m.innerHTML=`<div role="dialog" aria-modal="true">${html}</div>`;document.body.appendChild(m);m.addEventListener('click',e=>{if(e.target===m||e.target.closest('[data-x]'))closeModal()});m._close=onClose;return m}
@@ -479,7 +490,7 @@ function vAjustes(){
 
 
 /* ---------- Pedidos con aprobación (WhatsApp) ---------- */
-let APIN=LS('eac-apin')||'';const AQ={};let BUSY=null;
+const AQ={};let BUSY=null;
 const npend=()=>(S.orders||[]).filter(o=>o.status==='pendiente').length;
 const openOrder=k=>(S.orders||[]).find(o=>o.k===k&&['pendiente','enviando','error'].includes(o.status));
 const supInfo=k=>{const g=gparse(k);return (S.sups||{})[k]||(S.sups||{})[g.s]||{}};
@@ -494,10 +505,10 @@ function openReq(key){const g=gparse(key),mx=mixedSups();
  if(!its.length){toast('No hay nada que pedir a este suplidor');return}
  const sp=supInfo(key),by=LS('eac-by')||'';
  openModal(`<div class="mh"><h3>Enviar a aprobación</h3><button data-x>Cerrar</button></div>
- <p class="sm mut" style="margin-top:0">${esc(glabel(key))} · ${its.length} producto${its.length>1?'s':''}. El encargado lo revisa y, al aprobarlo, se le envía al suplidor por WhatsApp.</p>
+ <p class="sm mut" style="margin-top:0">${esc(glabel(key))} · ${its.length} producto${its.length>1?'s':''}. Gerencia lo revisa y, al aprobarlo, se le envía al suplidor por WhatsApp.</p>
  ${normPhone(sp.phone)?`<p class="sm">Se enviará a <b>${esc(showPhone(normPhone(sp.phone)))}</b>${sp.contact?` (${esc(sp.contact)})`:''}.</p>`:`<p class="sm" style="color:var(--red)">${esc(glabel(key))} todavía no tiene número de WhatsApp. Añádelo en Ajustes → Suplidores antes de aprobarlo.</p>`}
  <table class="stack"><thead><tr><th>Producto</th><th class="n">Cantidad</th></tr></thead><tbody>${its.map(i=>`<tr><td>${esc(i.n)}</td><td class="n">${fmt(oq(i),1)} ${esc(i.u)}${i.byCase&&i.cs>1?` (${fmt(oq(i)/i.cs,1)} cj)`:''}</td></tr>`).join('')}</tbody></table>
- <div class="row" style="align-items:end;margin-top:12px"><label class="lbl" style="flex:1 1 10em">Hecho por<input id="obq" value="${esc(by)}" placeholder="Tu nombre"></label><label class="lbl" style="flex:2 1 14em">Nota para el encargado (opcional)<input id="onq"></label></div>
+ <div class="row" style="align-items:end;margin-top:12px"><label class="lbl" style="flex:1 1 10em">Hecho por<input id="obq" value="${esc(by)}" placeholder="Tu nombre"></label><label class="lbl" style="flex:2 1 14em">Nota para gerencia (opcional)<input id="onq"></label></div>
  <div class="row" style="justify-content:flex-end;margin-top:14px"><button data-x>Cancelar</button><button class="or" data-act="oreqsave" data-s="${esc(key)}">Enviar a aprobación</button></div>`);
  label($('#modal'));
 }
@@ -510,28 +521,27 @@ function saveReq(key){const g=gparse(key),mx=mixedSups();
 }
 function vAprobar(){
  const os=S.orders||[],pend=os.filter(o=>['pendiente','enviando','error'].includes(o.status)),hist=os.filter(o=>!['pendiente','enviando','error'].includes(o.status)).slice(0,40);
- return `<h2>Aprobar pedidos</h2><p class="mut">Al aprobar, el suplidor recibe un aviso por WhatsApp desde el número del negocio. Cuando toca <b>Ver pedido</b>, le llega la lista completa. Solo el encargado puede aprobar.</p>
- ${APIN?`<div class="card row" style="justify-content:space-between;margin:12px 0"><span class="sm">Encargado activo en este teléfono.</span><button class="ghost sm" data-act="alogout">Salir</button></div>`
- :`<form class="card row" id="apinf" style="margin:12px 0;align-items:end"><label class="lbl" style="flex:1 1 12em">PIN de encargado<input id="apini" type="password" autocomplete="off" required></label><button class="pri">Activar</button><span class="sm mut" style="flex:1 1 100%">Sin el PIN puedes ver los pedidos, pero no aprobarlos.</span></form>`}
+ return `<h2>Aprobar pedidos</h2><p class="mut">Al aprobar, el suplidor recibe un aviso por WhatsApp desde el número del negocio. Cuando toca <b>Ver pedido</b>, le llega la lista completa. Solo gerencia puede aprobar.</p>
+ ${isG()?'':'<div class="card sm" style="margin:12px 0">Entraste como TL: puedes ver los pedidos y cancelar los pendientes. Para aprobarlos o rechazarlos hay que entrar con el PIN de gerencia.</div>'}
  <h3 style="margin:18px 0 10px">Por aprobar ${pend.length?`<span class="mut sm">${pend.length}</span>`:''}</h3>
  ${pend.length?pend.map(ordCard).join(''):'<div class="card empty">No hay pedidos esperando aprobación. Desde Pedidos, toca "Enviar a aprobación" en un suplidor.</div>'}
  <h3 style="margin:24px 0 10px">Historial</h3>
  ${hist.length?`<div class="card" style="padding:0 16px"><table class="stack"><thead><tr><th>Fecha</th><th>Suplidor</th><th>Estado</th><th class="n">Productos</th><th class="n">Estimado</th><th></th></tr></thead><tbody>${hist.map(o=>{const s=ST[o.status]||['',o.status];const tt=oTotal(o);
   return `<tr><td>${esc(ago(o.sentAt||o.doneAt||o.at))}</td><td><b>${esc(o.label||o.s)}</b>${o.by?`<div class="sm mut">por ${esc(o.by)}</div>`:''}${o.note?`<div class="sm mut">Nota: ${esc(o.note)}</div>`:''}</td><td><span class="tag ${s[0]}">${s[1]}</span>${o.status==='enviado'?(o.listSentAt?' <span class="tag">Vio la lista</span>':' <span class="tag">Sin abrir</span>'):''}${o.recvBuy?' <span class="tag">Recibido</span>':''}${o.listError?`<div class="sm" style="color:var(--red)">${esc(o.listError)}</div>`:''}</td><td class="n">${o.lines.length}</td><td class="n">${tt?money(tt):'—'}</td><td>${o.status==='enviado'&&!o.recvBuy?`<button class="sm or" data-act="orecv" data-id="${esc(o.id)}">Recibir</button>`:''}</td></tr>`}).join('')}</tbody></table></div>`:'<div class="card empty">Todavía no hay pedidos enviados.</div>'}`;
 }
-function ordCard(o){const s=ST[o.status]||['',o.status],sp=supInfo(o.k),ph=normPhone(sp.phone),ls=oLines(o),tt=oTotal(o),busy=BUSY===o.id||o.status==='enviando',can=!!APIN&&!busy;
+function ordCard(o){const s=ST[o.status]||['',o.status],sp=supInfo(o.k),ph=normPhone(sp.phone),ls=oLines(o),tt=oTotal(o),busy=BUSY===o.id||o.status==='enviando',can=isG()&&!busy;
  return `<section class="ord" data-oid="${esc(o.id)}"><header><h3>${esc(o.label||o.s)}</h3><span class="tag ${s[0]}">${s[1]}</span><span class="sm mut">${o.by?`por ${esc(o.by)} · `:''}${esc(ago(o.at))}</span></header>
  ${o.reqNote?`<div class="msg">Nota: ${esc(o.reqNote)}</div>`:''}${o.error?`<div class="msg bad">${esc(o.error)}</div>`:''}
  <div style="padding:0 16px"><table class="stack"><thead><tr><th>Producto</th><th class="n">Cantidad</th><th>Unidad</th><th class="n">Costo</th></tr></thead><tbody>${ls.map(l=>{const c=(IT(l.id)||{}).cost||l.cost||0;return `<tr><td>${esc(l.n)}</td><td class="n">${can?`<input class="qty" inputmode="decimal" data-aq="${esc(o.id)}" data-al="${esc(l.id)}" value="${esc(l.q)}" aria-label="Cantidad ${esc(l.n)}">`:fmt(num(l.q),1)}</td><td>${esc(l.u)}${l.byCase&&l.cs>1?` <span class="sm mut">(${fmt((num(l.q)||0)/l.cs,1)} cj)</span>`:''}</td><td class="n">${c?money((num(l.q)||0)*c,2):'—'}</td></tr>`}).join('')}</tbody></table></div>
  <div class="ft"><span class="sm ${ph?'mut':''}" style="margin-inline-end:auto;${ph?'':'color:var(--red)'}">${ph?`WhatsApp: ${esc(showPhone(ph))}${sp.contact?` · ${esc(sp.contact)}`:''}`:'Sin número de WhatsApp: añádelo en Ajustes → Suplidores'}${tt?` · Estimado ${money(tt)}`:''}</span>
  ${o.status==='pendiente'?`<button class="ghost sm" data-act="ocancel" data-id="${esc(o.id)}">Cancelar pedido</button>`:''}
- ${APIN?`<button class="ghost danger" data-act="orej" data-id="${esc(o.id)}" ${busy?'disabled':''}>Rechazar</button><button class="or" data-act="oappr" data-id="${esc(o.id)}" ${busy||!ph?'disabled':''}>${busy?'Enviando…':o.status==='error'?'Reintentar envío':'Aprobar y enviar'}</button>`:''}</div></section>`}
+ ${isG()?`<button class="ghost danger" data-act="orej" data-id="${esc(o.id)}" ${busy?'disabled':''}>Rechazar</button><button class="or" data-act="oappr" data-id="${esc(o.id)}" ${busy||!ph?'disabled':''}>${busy?'Enviando…':o.status==='error'?'Reintentar envío':'Aprobar y enviar'}</button>`:''}</div></section>`}
 async function adminAct(id,action){
  const o=(S.orders||[]).find(x=>x.id===id);if(!o)return;
  BUSY=id;rerenderKeep();
- try{const r=await fetch('/api/order',{method:'POST',cache:'no-store',headers:{'content-type':'application/json','x-pin':PIN,'x-admin-pin':APIN},body:JSON.stringify({id,action,lines:oLines(o).map(l=>({id:l.id,q:num(l.q)||0}))})});
+ try{const r=await fetch('/api/order',{method:'POST',cache:'no-store',headers:{'content-type':'application/json','x-pin':PIN},body:JSON.stringify({id,action,lines:oLines(o).map(l=>({id:l.id,q:num(l.q)||0}))})});
   let j={};try{j=await r.json()}catch(e){}
-  if(r.status===403){APIN='';LSset('eac-apin','');toast(j.message||'PIN de encargado incorrecto')}
+  if(r.status===403){setRole('tl');toast(j.message||'Solo gerencia puede aprobar pedidos')}
   else if(r.status===401){needPin();return}
   else{if(j.state){adopt(j.state,j.v);delete AQ[id]}
    if(!r.ok)toast(j.message||'No se pudo completar');
@@ -556,7 +566,7 @@ function supsCard(){const mx=mixedSups(),keys=[...new Set(S.items.map(i=>gkey(i,
 function render(){
  if(!S)return;analyze();const v=view();
  const html=v==='foh'||v==='boh'?vArea(v):{pedidos:vPedidos,aprobar:vAprobar,reporte:vReporte,ajustes:vAjustes}[v]();
- $('#app').innerHTML=`<header class="top"><div class="in"><div class="brand"><div class="logo" role="img" aria-label="El Clandestino"></div><div><b>El Clandestino</b><span>Bo. Islote, Arecibo · Inventario</span></div></div><div class="status ${online?'':'off'}"><i></i><span id="st">${esc(status)}</span></div>
+ $('#app').innerHTML=`<header class="top"><div class="in"><div class="brand"><div class="logo" role="img" aria-label="El Clandestino"></div><div><b>El Clandestino</b><span>Bo. Islote, Arecibo · Inventario</span></div></div><div class="status ${online?'':'off'}"><i></i><span id="st">${esc(status)}</span></div><div class="who"><span>${isG()?'Gerencia':ROLE==='tl'?'TL':''}</span><button data-act="logout">Salir</button></div>
  <nav>${VIEWS.map(([k,t,s])=>`<a href="#${k}" class="${v===k?'on':''}">${t}${k==='aprobar'&&npend()?`<span class="badge">${npend()}</span>`:''}<small>${s}</small></a>`).join('')}</nav></div></header><main>${html}</main>`;
  label(app);
 }
@@ -588,7 +598,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(
  else if(a==='orej')confirmBtn(b,()=>adminAct(b.dataset.id,'reject'));
  else if(a==='ocancel')confirmBtn(b,()=>{commit({type:'ordercancel',id:b.dataset.id,at:Date.now()});rerenderKeep()});
  else if(a==='orecv')openRecvOrder(b.dataset.id);
- else if(a==='alogout'){APIN='';LSset('eac-apin','');rerenderKeep()}
+ else if(a==='logout')confirmBtn(b,logout);
  else if(a==='rvsave')saveRecv();
  else if(a==='delbuy')confirmBtn(b,()=>{commit({type:'delbuy',id:b.dataset.id});rerenderKeep()});
  else if(a==='rcsv'){const rows=[['Fecha','Suplidor','Producto','Area','Cantidad','Unidad','Costo unit','Subtotal','Total compra','Nota']];S.buys.filter(x=>x.d.slice(0,7)===ui.month).forEach(x=>{const r=buyCalc(x);const ls=Object.entries(x.l||{});if(!ls.length)rows.push([x.d,x.s,'','','','','','',r.tot.toFixed(2),x.n]);ls.forEach(([id,q],k)=>{const it=IT(id)||{};rows.push([x.d,x.s,it.n||id,it.a==='Barra'?'FOH':'BOH',q,it.u||'',lineCost(x,id)||'',lineCost(x,id)?(q*lineCost(x,id)).toFixed(2):'',k===0?r.tot.toFixed(2):'',k===0?x.n:''])})});download(`compras-${ui.month}.csv`,toCSV(rows),'CSV')}
@@ -663,11 +673,11 @@ function doSaveCount({ar,d,items,conf,mode}){
 }
 addEventListener('hashchange',()=>{closeModal();render();scrollTo(0,0)});
 document.addEventListener('focusout',()=>setTimeout(()=>{if(pendingR)softRender()},60));
-document.addEventListener('submit',e=>{if(e.target.id==='apinf'){e.preventDefault();const v=$('#apini').value.trim();fetch('/api/order',{method:'POST',cache:'no-store',headers:{'content-type':'application/json','x-pin':PIN,'x-admin-pin':v},body:'{"action":"check"}'}).then(async r=>{let j={};try{j=await r.json()}catch(e){}if(r.ok){APIN=v;LSset('eac-apin',APIN);toast('Encargado activado en este teléfono');rerenderKeep()}else toast(j.message||'No se pudo verificar el PIN')}).catch(()=>toast('Sin conexión'));return}
- if(e.target.id==='pinf'){e.preventDefault();PIN=$('#pini').value.trim();LSset('eac-pin',PIN);$('#app').innerHTML='<div class="boot">Entrando…</div>';poll()}});
+document.addEventListener('submit',e=>{
+ if(e.target.id==='pinf'){e.preventDefault();setSession($('#pini').value.trim(),'');$('#app').innerHTML='<div class="boot">Entrando…</div>';poll()}});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});
 addEventListener('online',()=>{flush();poll()});
-if(S)render();else $('#app').innerHTML='<div class="boot">Cargando inventario…</div>';
+if(!PIN)needPin();else if(S)render();else $('#app').innerHTML='<div class="boot">Cargando inventario…</div>';
 poll();
 }
 </script></body></html>

@@ -19,11 +19,13 @@ No comparte nada con la app de El Almacén.
    - Publish directory: `public`
    - Functions directory: `netlify/functions`
 3. **Variables de entorno** (*Project configuration → Environment variables*):
-   - `APP_PIN`: el PIN del equipo para entrar.
-   - `ADMIN_PIN`: el PIN del encargado para aprobar pedidos.
+   - `GERENCIA_PIN`: el PIN de gerencia. Da acceso a todo, incluyendo aprobar y rechazar pedidos.
+   - `TL_PIN`: el PIN de los team leaders. Da acceso a todo menos aprobar y rechazar pedidos.
+
+   Los dos tienen que ser distintos. Sin ellos no entra nadie.
 
    Después de añadirlas, ve a *Deploys → Trigger deploy*.
-4. Abre el enlace, entra con el PIN y añade la app a la pantalla de inicio de cada teléfono.
+4. Abre el enlace, entra con tu PIN y añade la app a la pantalla de inicio de cada teléfono.
 
 ## WhatsApp (opcional)
 

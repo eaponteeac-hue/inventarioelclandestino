@@ -1,0 +1,6 @@
+"$schema" = "https://open-api.netlify.com/netlify.schema.json"
+
+# The app lives in this subfolder. Netlify then reads inventario-clandestino/netlify.toml
+# for the publish directory, functions and headers.
+[build]
+  base = "inventario-clandestino"
